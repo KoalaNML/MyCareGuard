@@ -1,0 +1,58 @@
+{
+  "expo": {
+    "name": "MyCareGuard",
+    "slug": "mycareguard",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "mycareguard",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.mycareguard.app",
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "MyCareGuard connects to your MyCareGuard-Band over Bluetooth to read live fall, SOS, activity and proximity telemetry.",
+        "NSBluetoothPeripheralUsageDescription": "MyCareGuard uses Bluetooth to stay tethered to your care band and to send ring and silence commands.",
+        "NSLocalNetworkUsageDescription": "MyCareGuard connects to your self-hosted Haystack server on the local network to fetch Find My location reports.",
+        "UIBackgroundModes": [
+          "bluetooth-central"
+        ],
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": {
+            "localhost": {
+              "NSExceptionAllowsInsecureHTTPLoads": true,
+              "NSIncludesSubdomains": true
+            }
+          }
+        }
+      }
+    },
+    "android": {
+      "package": "com.mycareguard.app",
+      "usesCleartextTraffic": true,
+      "adaptiveIcon": {
+        "backgroundColor": "#0F766E",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": true,
+          "modes": [
+            "central"
+          ],
+          "bluetoothAlwaysPermission": "MyCareGuard uses Bluetooth to stay connected to your care band and receive emergency alerts."
+        }
+      ]
+    ]
+  }
+}

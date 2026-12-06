@@ -1,0 +1,128 @@
+# MyCareGuard — Expo companion app
+
+iOS-first React Native app for the **MyCareGuard** wearable: an ESP32-C3 band with a
+GY-521 accelerometer that broadcasts proximity, fall, SOS, activity and battery
+telemetry over BLE, plus an Apple Find My trail fetched from a self-hosted
+Macless Haystack bridge.
+
+This repo is a bare Expo SDK 58 / React Native 0.88 app written in strict
+TypeScript. There is **no Expo Router router tree** — navigation is a small
+state machine in `src/navigation/RootShell.tsx` with a custom tab bar, so all
+screens stay in `src/screens/`.
+
+## Expo has changed — do not trust your training data
+
+Expo ships breaking changes every SDK release. APIs you remember are likely
+renamed, moved, or removed. Before writing any code that touches an Expo, EAS,
+or React Native API:
+
+1. Read the major version of the `expo` package in `package.json`.
+2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
+3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo
+   docs with corrections to common LLM misconceptions. Follow its links to the
+   specific page you need; never answer from memory.
+
+## Commands
+
+Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present). This
+repo uses npm, so keep `npx`.
+
+```bash
+npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
+npx expo start              # start the dev server
+npx expo lint               # lint (ESLint flat config in eslint.config.js)
+npx tsc --noEmit            # typecheck
+npx expo-doctor             # diagnose dependency and config issues
+npx expo install --fix      # fix incompatible package versions
+```
+
+Run lint and typecheck before declaring any task done.
+
+## Architecture
+
+```
+index.ts                    registerRootComponent(App)
+App.tsx                     SafeAreaProvider → AppProvider → RootShell
+src/
+  theme.ts                  light/dark palettes, spacing, radius, type scale,
+                            shadows, gradients, tabularNums style
+  types.ts                  domain types (Telemetry, AppSettings, alerts, …)
+  constants.ts              BLE UUIDs, thresholds, defaults, sensitivity presets
+  data/wearers.ts           demo wearers + Penang base coordinates
+  context/AppContext.tsx    composes every hook into one controller API
+  hooks/
+    useSettings.ts          AsyncStorage-backed persisted settings
+    useAppTheme.ts          system/light/dark theme resolution
+    useDeviceController.ts  owns a DeviceService, exposes telemetry + actions
+    useFinder.ts            owns a HaystackService, exposes location state
+    useEmergency.ts         fall/SOS/tether detection, 5 s grace, cooldown
+    useToast.ts             transient in-app messages
+    useNow.ts               shared ticking clock for relative timestamps
+  services/
+    DeviceService.ts        simulation engine + live react-native-ble-plx link
+    HaystackService.ts      Find My fetch with Penang mock fallback
+    StorageService.ts       validated AsyncStorage read/write
+  screens/
+    LiveGuardScreen.tsx     radar, vitals, actions, simulation drawer
+    FindMyMapScreen.tsx     map + floating location sheet
+    SettingsScreen.tsx      mode, wearers, sensitivity, bridge, contact
+  components/               feature components (radar, map, emergency overlay…)
+  components/ui/            Card, Row, Chip, AppButton, SegmentedControl, …
+  navigation/RootShell.tsx  splash gate, tab switching, toast + overlay mounts
+```
+
+Data flow: `AppProvider` is the single source of truth. Screens read from
+`useApp()`; only context actions mutate state. Services are created once via
+`useState(() => new Service())` lazy initialisers and never re-created.
+
+## BLE contract
+
+- Device advertises as `MyCareGuard-Band`.
+- Notify characteristic `0000ffe1-0000-1000-8000-00805f9b34fb`; the code
+  discovers all services and matches any characteristic ending in `ffe1`,
+  falling back to service `0000ffe0-…`.
+- Notify payload: `{"fall":0|1,"sos":0|1,"activity":"walking"|"resting"|"inactive","bat":85}`
+- Commands are UTF-8 from the app to the same characteristic: `BUZZ` to ring,
+  `STOP` to silence.
+- RSSI is polled every 1000 ms; reconnect retries every 5 s.
+
+`react-native-ble-plx` is `require()`d lazily inside `DeviceService` so Expo Go
+(no native module) can still boot the app in Simulation mode. Live mode reports
+"development build required" instead of crashing.
+
+## Conventions
+
+- Import UI primitives from `src/components/ui`; don't re-style raw cards.
+- Read colours from `useApp()`'s `theme.colors`, never hard-code hex values in
+  screens (exception: the deliberately branded splash/emergency gradients).
+- Live metrics use `typography.numeric*` plus the shared `tabularNums` style
+  so digits don't jitter.
+- Keep simulation deterministic, realistic and bounded: RSSI stays inside
+  `-48 … -88 dBm`, battery drains slowly, and triggers reset cleanly.
+- Emergency titles are exactly `FALL DETECTED`, `MANUAL SOS PRESSED`,
+  `PROXIMITY TETHER BROKEN`; stacking is prevented by an alert cooldown.
+- The custom SVG map (`MapCanvas`) replaces `react-native-maps` on purpose — no
+  Google Maps key and no Expo Go native crash. Keep it dependency-free.
+
+## Expo / native rules
+
+- If `ios/` and `android/` directories do not exist, they are generated
+  (Continuous Native Generation). Never create or edit them by hand — configure
+  native behaviour in `app.json` and config plugins.
+- Native iOS keys (`NSBluetoothAlwaysUsageDescription`,
+  `NSBluetoothPeripheralUsageDescription`, `UIBackgroundModes: bluetooth-central`,
+  local-network ATS exception) live in `app.json` under `ios.infoPlist`.
+- Expo Go only includes its bundled native modules. Live BLE needs a
+  development build: `npx expo run:ios` locally, or
+  `eas build --profile development` in the cloud.
+- Prefer recommended Expo modules over third-party libraries, and check your
+  available skills before adding dependencies.
+  Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Building with EAS
+
+Use EAS to build, sign, and submit the app in the cloud (`eas build`,
+`eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode
+or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun
+projects, or `npx eas-cli@latest <command>` otherwise.
+Docs: https://docs.expo.dev/eas/index.md
