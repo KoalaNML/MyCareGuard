@@ -56,6 +56,12 @@ import type {
   TetherSensitivity,
 } from '../types';
 import {
+  decodeAdvertisementKey,
+  derivedBleAddress,
+  hashedAdvertisementKey,
+  PROXIMITY_ZONE_LABEL,
+} from '../utils/beacon';
+import {
   formatRelativeTime,
   isValidPhoneNumber,
 } from '../utils/format';
@@ -82,6 +88,10 @@ export function SettingsScreen() {
   const [endpoint, setEndpoint] = useState(settings.haystackEndpoint);
   const [accessoryId, setAccessoryId] = useState(settings.haystackAccessoryId);
   const [apiKey, setApiKey] = useState(settings.haystackApiKey);
+  const [advertisementKey, setAdvertisementKey] = useState(
+    settings.haystackAdvertisementKey,
+  );
+  const [privateKey, setPrivateKey] = useState(settings.haystackPrivateKey);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
 
@@ -115,10 +125,43 @@ export function SettingsScreen() {
   const nameError =
     contactName.trim().length === 0 ? 'Contact name is required.' : null;
 
+  const advertisementKeyError = useMemo(() => {
+    const value = advertisementKey.trim();
+    if (!value) {
+      return 'Advertisement key is required for live beacon tracking.';
+    }
+    return decodeAdvertisementKey(value)
+      ? null
+      : 'Enter the 28-byte Base64 key printed by generate_keys.py.';
+  }, [advertisementKey]);
+
+  const privateKeyError = useMemo(() => {
+    const value = privateKey.trim();
+    if (!value) {
+      return 'Private key is required to decrypt Find My reports.';
+    }
+    return decodeAdvertisementKey(value)
+      ? null
+      : 'Enter the 28-byte Base64 private key.';
+  }, [privateKey]);
+
+  const beaconInfo = useMemo(() => {
+    const bytes = decodeAdvertisementKey(advertisementKey);
+    if (!bytes) {
+      return null;
+    }
+    return {
+      address: derivedBleAddress(bytes).toUpperCase(),
+      ids: hashedAdvertisementKey(bytes),
+    };
+  }, [advertisementKey]);
+
   const connectionDirty =
     endpoint !== settings.haystackEndpoint ||
     accessoryId !== settings.haystackAccessoryId ||
-    apiKey !== settings.haystackApiKey;
+    apiKey !== settings.haystackApiKey ||
+    advertisementKey !== settings.haystackAdvertisementKey ||
+    privateKey !== settings.haystackPrivateKey;
 
   const contactDirty =
     contactName !== settings.emergencyContactName ||
@@ -132,7 +175,7 @@ export function SettingsScreen() {
     showToast(
       mode === 'simulation'
         ? 'Simulation mode enabled — the demo band is live again.'
-        : 'Live BLE enabled — scanning for MyCareGuard-Band.',
+        : 'Live BLE enabled — scanning for the configured beacon.',
       mode === 'simulation' ? 'info' : 'warning',
     );
   };
@@ -151,6 +194,8 @@ export function SettingsScreen() {
       endpoint: endpoint.trim(),
       accessoryId: accessoryId.trim(),
       apiKey,
+      advertisementKey: advertisementKey.trim(),
+      privateKey: privateKey.trim(),
       wearerId: settings.wearerId,
     });
 
@@ -178,14 +223,19 @@ export function SettingsScreen() {
   };
 
   const handleSaveConnection = () => {
-    if (endpointError) {
-      showToast(endpointError, 'critical');
+    if (endpointError || advertisementKeyError || privateKeyError) {
+      showToast(
+        endpointError ?? advertisementKeyError ?? privateKeyError ?? 'Check the bridge details.',
+        'critical',
+      );
       return;
     }
     updateSettings({
       haystackEndpoint: endpoint.trim(),
       haystackAccessoryId: accessoryId.trim(),
       haystackApiKey: apiKey,
+      haystackAdvertisementKey: advertisementKey.trim(),
+      haystackPrivateKey: privateKey.trim(),
     });
     setTestResult(null);
     showToast('Find My bridge saved. Refreshing the trail…', 'success');
@@ -219,6 +269,8 @@ export function SettingsScreen() {
               setEndpoint(DEFAULT_SETTINGS.haystackEndpoint);
               setAccessoryId(DEFAULT_SETTINGS.haystackAccessoryId);
               setApiKey(DEFAULT_SETTINGS.haystackApiKey);
+              setAdvertisementKey(DEFAULT_SETTINGS.haystackAdvertisementKey);
+              setPrivateKey(DEFAULT_SETTINGS.haystackPrivateKey);
               setTestResult(null);
               setContactName(DEFAULT_SETTINGS.emergencyContactName);
               setContactPhone(DEFAULT_SETTINGS.emergencyContactPhone);
@@ -583,12 +635,81 @@ export function SettingsScreen() {
               label="API key"
               value={apiKey}
               onChangeText={setApiKey}
-              placeholder="Optional bearer token"
-              helper="Stored on-device only, sent as Authorization: Bearer and x-api-key."
+              placeholder="Optional bearer token or user:password"
+              helper="Stored on-device only. user:password is sent as HTTP Basic (Macless), otherwise as a Bearer token."
               secure
               autoCapitalize="none"
               autoCorrect={false}
             />
+
+            <TextField
+              label="Advertisement key"
+              value={advertisementKey}
+              onChangeText={setAdvertisementKey}
+              placeholder="QFOROFOlVAgEoQ355b6bcjGMSASWKtRDGx8QKA=="
+              error={advertisementKey.length > 0 ? advertisementKeyError : null}
+              helper="28-byte Apple Offline Finding key flashed into the ESP32-C3. Live mode matches it against nearby advertisements."
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="next"
+            />
+
+            <TextField
+              label="Private key"
+              value={privateKey}
+              onChangeText={setPrivateKey}
+              placeholder="PXmTCERIz2Wotz87le8g/uPOhchGMB6dt3vf1Q=="
+              error={privateKey.length > 0 ? privateKeyError : null}
+              helper="SECP224R1 private key from generate_keys.py. Used locally to decrypt Find My reports; never sent to the server."
+              secure
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+
+            {beaconInfo ? (
+              <View
+                style={[
+                  styles.resultPanel,
+                  {
+                    backgroundColor: colors.surfaceMuted,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Bluetooth
+                  size={15}
+                  color={colors.primary}
+                  strokeWidth={2.2}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[typography.caption, { color: colors.textMuted }]}
+                  >
+                    BLE address {beaconInfo.address}
+                  </Text>
+                  <Text
+                    style={[
+                      typography.caption,
+                      { color: colors.textSubtle, marginTop: 2 },
+                    ]}
+                  >
+                    ids {beaconInfo.ids.slice(0, 16)}…
+                  </Text>
+                  <Text
+                    style={[
+                      typography.caption,
+                      { color: colors.textSubtle, marginTop: 2 },
+                    ]}
+                  >
+                    {settings.mode === 'live'
+                      ? telemetry.connected
+                        ? `Beacon live · ${PROXIMITY_ZONE_LABEL[telemetry.proximityZone]} · ${Math.round(telemetry.rssi)} dBm`
+                        : 'Live mode · searching for the beacon…'
+                      : 'Switch to Live mode to track this beacon.'}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
 
             {finder.state.lastFetchedAt ? (
               <Text

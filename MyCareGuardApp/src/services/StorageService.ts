@@ -52,6 +52,14 @@ function normalizeSettings(
       typeof candidate.haystackApiKey === 'string'
         ? candidate.haystackApiKey
         : '',
+    haystackAdvertisementKey:
+      typeof candidate.haystackAdvertisementKey === 'string'
+        ? candidate.haystackAdvertisementKey.trim()
+        : DEFAULT_SETTINGS.haystackAdvertisementKey,
+    haystackPrivateKey:
+      typeof candidate.haystackPrivateKey === 'string'
+        ? candidate.haystackPrivateKey.trim()
+        : DEFAULT_SETTINGS.haystackPrivateKey,
     emergencyContactName:
       typeof candidate.emergencyContactName === 'string' &&
       candidate.emergencyContactName.trim().length > 0

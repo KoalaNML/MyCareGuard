@@ -1,3 +1,5 @@
+import { Buffer } from 'buffer';
+
 import {
   HAYSTACK_DEFAULT_ENDPOINT,
   HAYSTACK_REQUEST_TIMEOUT_MS,
@@ -11,12 +13,19 @@ import type {
   Wearer,
   WearerId,
 } from '../types';
+import {
+  decodeAdvertisementKey,
+  hashedAdvertisementKey,
+} from '../utils/beacon';
+import { decryptFindMyReport } from '../utils/findMy';
 import { isValidCoordinate, offsetGeoPoint } from '../utils/geo';
 
 export interface HaystackConfiguration {
   endpoint: string;
   accessoryId: string;
   apiKey: string;
+  advertisementKey: string;
+  privateKey: string;
   wearerId: WearerId;
 }
 
@@ -192,6 +201,8 @@ export class HaystackService {
     endpoint: HAYSTACK_DEFAULT_ENDPOINT,
     accessoryId: 'MCG-ESP32C3-01',
     apiKey: '',
+    advertisementKey: '',
+    privateKey: '',
     wearerId: 'grandpa',
   };
 
@@ -266,6 +277,75 @@ export class HaystackService {
   }
 
   private async requestReports(): Promise<LocationReport[]> {
+    const advertisementKey = decodeAdvertisementKey(
+      this.configuration.advertisementKey,
+    );
+
+    if (advertisementKey && this.configuration.privateKey.trim()) {
+      return this.requestAppleReports(advertisementKey);
+    }
+
+    return this.requestJsonReports();
+  }
+
+  /**
+   * Macless Haystack expects `POST {ids: [SHA-256(adv key)], days}` and replies
+   * with Apple's encrypted `results[].payload`, which we decrypt locally with
+   * the P-224 private key.
+   */
+  private async requestAppleReports(
+    advertisementKey: Uint8Array,
+  ): Promise<LocationReport[]> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort();
+    }, HAYSTACK_REQUEST_TIMEOUT_MS);
+
+    try {
+      const endpoint =
+        this.configuration.endpoint.trim() || HAYSTACK_DEFAULT_ENDPOINT;
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      };
+
+      const apiKey = this.configuration.apiKey.trim();
+      if (apiKey) {
+        if (apiKey.includes(':')) {
+          // Macless endpoint uses HTTP Basic when protected.
+          headers.Authorization = `Basic ${Buffer.from(apiKey).toString('base64')}`;
+        } else {
+          headers.Authorization = `Bearer ${apiKey}`;
+          headers['x-api-key'] = apiKey;
+        }
+      }
+      if (this.configuration.accessoryId.trim()) {
+        headers['x-accessory-id'] = this.configuration.accessoryId.trim();
+      }
+
+      const days = Math.max(1, Math.round(HAYSTACK_TRAIL_HOURS / 24));
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ids: [hashedAdvertisementKey(advertisementKey)],
+          days,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw new Error(`Server responded with HTTP ${response.status}.`);
+      }
+
+      const payload = (await response.json()) as unknown;
+      return this.parseAppleReports(payload);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  private async requestJsonReports(): Promise<LocationReport[]> {
     const controller = new AbortController();
     const timeout = setTimeout(() => {
       controller.abort();
@@ -360,6 +440,74 @@ export class HaystackService {
         timestamp,
         confidence: resolveAccuracy(raw),
         address,
+        source: 'live',
+      });
+    });
+
+    return reports.sort((a, b) => b.timestamp - a.timestamp);
+  }
+
+  /**
+   * Decrypts Apple Offline Finding reports returned by the Macless endpoint,
+   * falling back to any already-decrypted lat/lng fields a custom bridge may
+   * include.
+   */
+  private parseAppleReports(payload: unknown): LocationReport[] {
+    const wearer = this.getWearer();
+    const privateKey = this.configuration.privateKey.trim();
+    const records = extractReportRecords(payload);
+    const reports: LocationReport[] = [];
+
+    records.forEach((raw, index) => {
+      if (!isRecord(raw)) {
+        return;
+      }
+
+      const encrypted = pickString(raw, [
+        'payload',
+        'encryptedPayload',
+        'encrypted_payload',
+      ]);
+
+      if (encrypted) {
+        const location = decryptFindMyReport(encrypted, privateKey);
+        if (!location) {
+          return;
+        }
+
+        reports.push({
+          id: `apple-${location.timestamp}-${index}`,
+          lat: location.latitude,
+          lng: location.longitude,
+          timestamp: location.timestamp,
+          confidence: location.accuracy,
+          address:
+            pickString(raw, ['address', 'street', 'placeName', 'label']) ??
+            wearer.baseLocation.address,
+          source: 'live',
+        });
+        return;
+      }
+
+      // Custom bridge that already returns plain coordinates.
+      const latitude =
+        pickNumber(raw, ['lat', 'latitude', 'Latitude']) ?? Number.NaN;
+      const longitude =
+        pickNumber(raw, ['lng', 'lon', 'longitude', 'Longitude']) ??
+        Number.NaN;
+      if (!isValidCoordinate(latitude, longitude)) {
+        return;
+      }
+
+      reports.push({
+        id: `apple-plain-${index}-${latitude.toFixed(5)}`,
+        lat: latitude,
+        lng: longitude,
+        timestamp: parseTimestamp(raw),
+        confidence: resolveAccuracy(raw),
+        address:
+          pickString(raw, ['address', 'street', 'placeName', 'label']) ??
+          wearer.baseLocation.address,
         source: 'live',
       });
     });

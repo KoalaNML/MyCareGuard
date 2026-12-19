@@ -1,4 +1,5 @@
 import { Buffer } from 'buffer';
+import { PermissionsAndroid, Platform } from 'react-native';
 import type {
   BleError,
   BleManager,
@@ -8,6 +9,7 @@ import type {
 } from 'react-native-ble-plx';
 
 import {
+  BLE_BEACON_STALE_MS,
   BLE_CHARACTERISTIC_UUID,
   BLE_DEVICE_NAME,
   BLE_FALLBACK_SERVICE_UUID,
@@ -16,14 +18,23 @@ import {
   BLE_SCAN_TIMEOUT_MS,
   COMMAND_BUZZ,
   COMMAND_STOP,
+  RSSI_SMOOTHING_ALPHA,
 } from '../constants';
 import { getWearer } from '../data/wearers';
 import type {
   ActivityState,
   AppMode,
+  ProximityZone,
   Telemetry,
   WearerId,
 } from '../types';
+import {
+  advertisementMatchesKey,
+  decodeAdvertisementKey,
+  getProximityZone,
+  parseOfflineFindingAdvertisement,
+  smoothRssi,
+} from '../utils/beacon';
 import { estimateDistanceMeters, getLinkState } from '../utils/format';
 import { clamp } from '../utils/geo';
 
@@ -33,6 +44,7 @@ export interface DeviceConfiguration {
   mode: AppMode;
   tetherThreshold: number;
   wearerId: WearerId;
+  advertisementKey: string;
 }
 
 interface SimulationState {
@@ -75,6 +87,38 @@ function describeBleError(error: unknown): string {
 }
 
 /**
+ * Android 12+ gates BLE behind runtime permissions. The manifest entries come
+ * from the react-native-ble-plx config plugin, but the OS still needs an
+ * explicit prompt before any scan or state call, otherwise the failure looks
+ * like a missing beacon.
+ */
+async function ensureBlePermissions(): Promise<void> {
+  if (Platform.OS !== 'android') {
+    return;
+  }
+
+  const apiLevel = Number(Platform.Version);
+  const permissions =
+    apiLevel >= 31
+      ? [
+          PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
+          PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
+        ]
+      : [PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION];
+
+  const results = await PermissionsAndroid.requestMultiple(permissions);
+  const denied = permissions.filter(
+    (permission) => results[permission] !== PermissionsAndroid.RESULTS.GRANTED,
+  );
+
+  if (denied.length > 0) {
+    throw new Error(
+      'Bluetooth permission denied. Allow "Nearby devices" for MyCareGuard in Android settings, then reconnect.',
+    );
+  }
+}
+
+/**
  * Single source of truth for band telemetry.
  *
  * Simulation mode runs an on-device physics-ish model (RSSI walk, battery
@@ -88,6 +132,7 @@ export class DeviceService {
     mode: 'simulation',
     tetherThreshold: -78,
     wearerId: 'grandpa',
+    advertisementKey: '',
   };
 
   private snapshot: Telemetry;
@@ -113,6 +158,13 @@ export class DeviceService {
   private attaching = false;
   private pollingRssi = false;
   private liveInactivitySeconds = 0;
+
+  /** Apple Offline Finding beacon path (Macless Haystack firmware). */
+  private beaconKey: Uint8Array | null = null;
+  private beaconWatchdog: ReturnType<typeof setInterval> | null = null;
+  private beaconLastSeenAt = 0;
+  private beaconSmoothedRssi: number | null = null;
+  private beaconLastPublishAt = 0;
 
   constructor(wearerId: WearerId = 'grandpa') {
     const wearer = getWearer(wearerId);
@@ -140,6 +192,8 @@ export class DeviceService {
       linkReady: true,
       linkState: 'tethered',
       rssi: this.simulation.rssi,
+      smoothedRssi: this.simulation.rssi,
+      proximityZone: 'immediate',
       distanceMeters: estimateDistanceMeters(this.simulation.rssi),
       battery: this.simulation.battery,
       charging: false,
@@ -172,8 +226,11 @@ export class DeviceService {
     const wearerChanged = configuration.wearerId !== this.configuration.wearerId;
     const thresholdChanged =
       configuration.tetherThreshold !== this.configuration.tetherThreshold;
+    const keyChanged =
+      configuration.advertisementKey !== this.configuration.advertisementKey;
 
     this.configuration = { ...configuration };
+    this.beaconKey = decodeAdvertisementKey(configuration.advertisementKey);
 
     if (wearerChanged) {
       this.initializeSimulation(configuration.wearerId);
@@ -183,14 +240,36 @@ export class DeviceService {
     }
 
     if (thresholdChanged && !modeChanged) {
+      const rssi =
+        this.beaconSmoothedRssi !== null
+          ? Math.round(this.beaconSmoothedRssi)
+          : this.snapshot.rssi;
       const nextLinkState =
         this.snapshot.linkState === 'connecting'
           ? 'connecting'
-          : getLinkState(this.snapshot.rssi, configuration.tetherThreshold);
+          : getLinkState(rssi, configuration.tetherThreshold);
+      const nextZone: ProximityZone =
+        this.snapshot.linkState === 'connecting'
+          ? this.snapshot.proximityZone
+          : getProximityZone(rssi, configuration.tetherThreshold);
       this.setSnapshot({
         wearerId: configuration.wearerId,
         linkState: nextLinkState,
+        proximityZone: nextZone,
       });
+    }
+
+    // Changing the beacon key while live must restart the advertisement scan;
+    // otherwise the matcher keeps looking for the old key.
+    if (
+      keyChanged &&
+      this.running &&
+      this.startedMode === 'live' &&
+      configuration.mode === 'live'
+    ) {
+      this.generation += 1;
+      this.stopTransports();
+      void this.startLiveScan(this.generation);
     }
   }
 
@@ -265,6 +344,11 @@ export class DeviceService {
         this.configuration.tetherThreshold,
       ),
       rssi: Math.round(this.simulation.rssi),
+      smoothedRssi: this.simulation.rssi,
+      proximityZone: getProximityZone(
+        Math.round(this.simulation.rssi),
+        this.configuration.tetherThreshold,
+      ),
       distanceMeters: estimateDistanceMeters(this.simulation.rssi),
       fall: this.simulation.fall,
       sos: this.simulation.sos,
@@ -344,6 +428,8 @@ export class DeviceService {
       linkReady: true,
       linkState,
       rssi,
+      smoothedRssi: rssi,
+      proximityZone: getProximityZone(rssi, this.configuration.tetherThreshold),
       distanceMeters: estimateDistanceMeters(rssi),
       battery: Math.round(state.battery * 10) / 10,
       charging: false,
@@ -537,6 +623,10 @@ export class DeviceService {
       scanning: true,
       linkReady: reconnectingFromBle,
       linkState: 'connecting',
+      rssi: -100,
+      smoothedRssi: -100,
+      proximityZone: 'out',
+      distanceMeters: 0,
       fall: 0,
       sos: 0,
       isBuzzing: false,
@@ -566,6 +656,11 @@ export class DeviceService {
     }
 
     try {
+      await ensureBlePermissions();
+      if (!this.isCurrent(generation)) {
+        return;
+      }
+
       const state = await manager.state();
       if (!this.isCurrent(generation)) {
         return;
@@ -583,9 +678,121 @@ export class DeviceService {
         }
       }
 
-      await manager.startDeviceScan(
+      // Prefer the connectable GATT band (full telemetry + BUZZ/STOP).
+      // If an Apple Offline Finding key is configured, fall back to a
+      // scan-only beacon match only when GATT is not found.
+      await this.startGattScan(manager, generation);
+    } catch (error) {
+      if (this.isCurrent(generation)) {
+        this.failLive(describeBleError(error));
+      }
+    }
+  }
+
+  private async startGattScan(
+    manager: BleManager,
+    generation: number,
+  ): Promise<void> {
+    await manager.startDeviceScan(
+      null,
+      { allowDuplicates: false },
+      (error: BleError | null, device: Device | null) => {
+        if (!this.isCurrent(generation)) {
+          void manager.stopDeviceScan().catch(() => undefined);
+          return;
+        }
+
+        if (error) {
+          this.failLive(describeBleError(error));
+          return;
+        }
+
+        if (!device) {
+          return;
+        }
+
+        const name = device.localName ?? device.name ?? '';
+        if (!name.toLowerCase().includes(BLE_DEVICE_NAME.toLowerCase())) {
+          return;
+        }
+
+        void manager.stopDeviceScan().catch(() => undefined);
+        if (this.scanTimeout) {
+          clearTimeout(this.scanTimeout);
+          this.scanTimeout = null;
+        }
+        void this.attachDevice(device, generation);
+      },
+    );
+
+    this.scanTimeout = setTimeout(() => {
+      if (this.liveDevice || !this.isCurrent(generation)) {
+        return;
+      }
+      void manager.stopDeviceScan().catch(() => undefined);
+      // If a beacon-only fallback is active (or matched), don't nuke its state.
+      if (this.beaconKey && this.beaconLastSeenAt > 0) {
+        this.setSnapshot({
+          scanning: false,
+          error:
+            'GATT band not found (beacon proximity is active). Flash telemetry firmware for fall/SOS/activity.',
+        });
+        return;
+      }
+      this.setSnapshot({
+        scanning: false,
+        error: `No ${BLE_DEVICE_NAME} found nearby. Keep the band awake and within range.`,
+        linkState: 'out',
+        proximityZone: 'out',
+      });
+    }, BLE_SCAN_TIMEOUT_MS);
+  }
+
+  /**
+   * Scan-only path for the Macless Haystack / OpenHaystack beacon firmware.
+   * The beacon is non-connectable: we match Apple manufacturer data against
+   * the configured advertisement key and treat the advertisement RSSI as the
+   * proximity signal.
+   */
+  private startBeaconScan(manager: BleManager, generation: number): void {
+    const key = this.beaconKey;
+    if (!key) {
+      return;
+    }
+
+    this.beaconLastSeenAt = 0;
+    this.beaconSmoothedRssi = null;
+    this.beaconLastPublishAt = 0;
+
+    this.setSnapshot({
+      source: 'ble',
+      deviceName: 'MyCareGuard Beacon',
+      firmware: 'Macless Haystack · ESP32-C3',
+      connected: false,
+      bleAvailable: true,
+      scanning: true,
+      linkReady: false,
+      linkState: 'connecting',
+      rssi: -100,
+      smoothedRssi: -100,
+      proximityZone: 'out',
+      distanceMeters: 0,
+      fall: 0,
+      sos: 0,
+      isBuzzing: false,
+      error: null,
+      lastPacketAt: 0,
+      signalHistory: [],
+      steps: 0,
+      motionG: 1,
+      activity: 'resting',
+      inactivitySeconds: 0,
+    });
+
+    void manager
+      .startDeviceScan(
         null,
-        { allowDuplicates: false },
+        { allowDuplicates: true },
         (error: BleError | null, device: Device | null) => {
           if (!this.isCurrent(generation)) {
             void manager.stopDeviceScan().catch(() => undefined);
@@ -597,40 +804,97 @@ export class DeviceService {
             return;
           }
 
-          if (!device) {
+          if (!device || !device.manufacturerData) {
             return;
           }
 
-          const name = device.localName ?? device.name ?? '';
-          if (!name.toLowerCase().includes(BLE_DEVICE_NAME.toLowerCase())) {
+          const advertisement = parseOfflineFindingAdvertisement(
+            device.manufacturerData,
+          );
+          if (!advertisement || !advertisementMatchesKey(advertisement, key)) {
             return;
           }
 
-          void manager.stopDeviceScan().catch(() => undefined);
-          if (this.scanTimeout) {
-            clearTimeout(this.scanTimeout);
-            this.scanTimeout = null;
+          const now = Date.now();
+          this.beaconLastSeenAt = now;
+          const sample =
+            typeof device.rssi === 'number' && device.rssi < 0
+              ? device.rssi
+              : -70;
+          this.beaconSmoothedRssi = smoothRssi(
+            this.beaconSmoothedRssi,
+            sample,
+            RSSI_SMOOTHING_ALPHA,
+          );
+
+          const wasDisconnected = !this.snapshot.connected;
+          if (!wasDisconnected && now - this.beaconLastPublishAt < 400) {
+            return;
           }
-          void this.attachDevice(device, generation);
+          this.beaconLastPublishAt = now;
+
+          const smoothed = Math.round(this.beaconSmoothedRssi);
+          this.setSnapshot({
+            source: 'ble',
+            connected: true,
+            bleAvailable: true,
+            scanning: false,
+            linkReady: true,
+            rssi: smoothed,
+            smoothedRssi: this.beaconSmoothedRssi,
+            proximityZone: getProximityZone(
+              smoothed,
+              this.configuration.tetherThreshold,
+            ),
+            distanceMeters: estimateDistanceMeters(smoothed),
+            linkState: getLinkState(
+              smoothed,
+              this.configuration.tetherThreshold,
+            ),
+            lastPacketAt: now,
+            signalHistory: [...this.snapshot.signalHistory, smoothed].slice(-30),
+            error: null,
+          });
         },
-      );
-
-      this.scanTimeout = setTimeout(() => {
-        if (this.liveDevice || !this.isCurrent(generation)) {
-          return;
+      )
+      .catch((error: unknown) => {
+        if (this.isCurrent(generation)) {
+          this.failLive(describeBleError(error));
         }
-        void manager.stopDeviceScan().catch(() => undefined);
-        this.setSnapshot({
-          scanning: false,
-          error: `No ${BLE_DEVICE_NAME} found nearby. Keep the band awake and within range.`,
-          linkState: 'out',
-        });
-      }, BLE_SCAN_TIMEOUT_MS);
-    } catch (error) {
-      if (this.isCurrent(generation)) {
-        this.failLive(describeBleError(error));
-      }
+      });
+
+    this.startBeaconWatchdog(generation);
+  }
+
+  private startBeaconWatchdog(generation: number): void {
+    if (this.beaconWatchdog) {
+      clearInterval(this.beaconWatchdog);
     }
+
+    this.beaconWatchdog = setInterval(() => {
+      if (!this.isCurrent(generation) || this.beaconLastSeenAt === 0) {
+        return;
+      }
+
+      const silentFor = Date.now() - this.beaconLastSeenAt;
+      if (silentFor < BLE_BEACON_STALE_MS) {
+        return;
+      }
+      if (!this.snapshot.connected && this.snapshot.proximityZone === 'out') {
+        return;
+      }
+
+      this.setSnapshot({
+        connected: false,
+        scanning: true,
+        linkState: 'out',
+        proximityZone: 'out',
+        rssi: -100,
+        smoothedRssi: this.beaconSmoothedRssi ?? -100,
+        distanceMeters: 250,
+        error: 'Beacon signal lost — out of range or powered off.',
+      });
+    }, 1_000);
   }
 
   private async waitForPoweredOn(
@@ -670,7 +934,9 @@ export class DeviceService {
     this.attaching = true;
 
     try {
-      const connectedDevice = await device.connect();
+      /* Request a larger MTU so the firmware JSON telemetry (up to ~64 bytes)
+       * is not truncated to the BLE default of 20 bytes. */
+      const connectedDevice = await device.connect({ requestMTU: 256 });
       if (!this.isCurrent(generation)) {
         await connectedDevice.cancelConnection().catch(() => undefined);
         return;
@@ -853,11 +1119,14 @@ export class DeviceService {
         this.liveInactivitySeconds = 0;
       }
 
+      const motionG = clamp(toNumber(payload.g, this.snapshot.motionG), 0, 16);
+
       this.setSnapshot({
         activity,
         battery: Math.round(battery * 10) / 10,
         fall,
         sos,
+        motionG: Math.round(motionG * 100) / 100,
         inactivitySeconds: this.liveInactivitySeconds,
         lastPacketAt: Date.now(),
         linkReady: true,
@@ -925,6 +1194,13 @@ export class DeviceService {
       clearInterval(this.simulationInterval);
       this.simulationInterval = null;
     }
+    if (this.beaconWatchdog) {
+      clearInterval(this.beaconWatchdog);
+      this.beaconWatchdog = null;
+    }
+    this.beaconLastSeenAt = 0;
+    this.beaconLastPublishAt = 0;
+    this.beaconSmoothedRssi = null;
     this.clearLiveTimers();
 
     this.notificationSubscription?.remove();

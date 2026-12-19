@@ -6,6 +6,7 @@ export type AppMode = 'simulation' | 'live';
 export type TetherSensitivity = 'near' | 'medium' | 'far';
 export type FallSensitivity = 'low' | 'balanced' | 'high';
 export type LinkState = 'tethered' | 'weak' | 'out' | 'connecting';
+export type ProximityZone = 'immediate' | 'near' | 'far' | 'out';
 export type DataSource = 'simulation' | 'ble';
 export type LocationSource = 'live' | 'mock' | 'idle';
 export type TabId = 'live' | 'map' | 'settings';
@@ -59,6 +60,9 @@ export interface Telemetry {
   linkReady: boolean;
   linkState: LinkState;
   rssi: number;
+  /** Exponential moving average of the RSSI samples. */
+  smoothedRssi: number;
+  proximityZone: ProximityZone;
   distanceMeters: number;
   battery: number;
   charging: boolean;
@@ -83,6 +87,10 @@ export interface AppSettings {
   haystackEndpoint: string;
   haystackAccessoryId: string;
   haystackApiKey: string;
+  /** Base64/hex 28-byte Apple Offline Finding advertisement key. */
+  haystackAdvertisementKey: string;
+  /** Base64 28-byte P-224 private key used to decrypt Find My reports. */
+  haystackPrivateKey: string;
   emergencyContactName: string;
   emergencyContactPhone: string;
   themeMode: ColorScheme | 'system';

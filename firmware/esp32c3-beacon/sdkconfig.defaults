@@ -1,0 +1,19 @@
+CONFIG_IDF_TARGET="esp32c3"
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+
+# Native USB Serial/JTAG on the C3 (COM7) for logs and flashing.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_UART_DEFAULT=n
+
+# BLE only, Bluedroid (same stack as the upstream Macless Haystack firmware).
+CONFIG_BT_ENABLED=y
+CONFIG_BT_BLUEDROID_ENABLED=y
+CONFIG_BT_BLE_42_FEATURES_SUPPORTED=y
+CONFIG_BT_BLE_50_FEATURES_SUPPORTED=n
+CONFIG_BT_CTRL_BLE_MAX_ACT=2
+
+# Keep the BLE controller awake: this build is USB-powered and must advertise
+# continuously for real-time RSSI tethering (no deep sleep).
+CONFIG_PM_ENABLE=n
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=n

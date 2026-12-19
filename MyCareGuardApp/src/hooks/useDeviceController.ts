@@ -43,6 +43,7 @@ export function useDeviceController(
       mode: settings.mode,
       tetherThreshold,
       wearerId: settings.wearerId,
+      advertisementKey: settings.haystackAdvertisementKey,
     });
     service.start();
   }, [
@@ -51,6 +52,7 @@ export function useDeviceController(
     settings.mode,
     settings.wearerId,
     tetherThreshold,
+    settings.haystackAdvertisementKey,
   ]);
 
   useEffect(

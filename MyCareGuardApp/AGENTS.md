@@ -85,6 +85,19 @@ Data flow: `AppProvider` is the single source of truth. Screens read from
 - Commands are UTF-8 from the app to the same characteristic: `BUZZ` to ring,
   `STOP` to silence.
 - RSSI is polled every 1000 ms; reconnect retries every 5 s.
+- If an Apple Offline Finding advertisement key is configured
+  (`haystackAdvertisementKey`), Live mode instead runs a scan-only beacon path:
+  it matches `0x004C` manufacturer data (`12 19` type/length) against the key,
+  smooths advertisement RSSI with an EMA, maps it to
+  `Immediate / Near / Far / Out of range`, and feeds the existing
+  `Telemetry.linkState` tether alarm. The beacon is non-connectable, so
+  `BUZZ`/`STOP` commands need the GATT firmware instead.
+- Android gates BLE behind runtime permissions even when they are declared in the
+  manifest. `ensureBlePermissions()` requests `BLUETOOTH_SCAN` +
+  `BLUETOOTH_CONNECT` on API 31+ and `ACCESS_FINE_LOCATION` on older releases
+  before the first `manager.state()`/scan call; skipping it makes scanning fail
+  silently. The `react-native-ble-plx` plugin sets `neverForLocation`, which is
+  why the manifest only carries location for `maxSdkVersion=30`.
 
 `react-native-ble-plx` is `require()`d lazily inside `DeviceService` so Expo Go
 (no native module) can still boot the app in Simulation mode. Live mode reports
@@ -126,3 +139,47 @@ Use EAS to build, sign, and submit the app in the cloud (`eas build`,
 or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun
 projects, or `npx eas-cli@latest <command>` otherwise.
 Docs: https://docs.expo.dev/eas/index.md
+
+## Building a shareable Android APK on Windows
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-android-apk.ps1
+```
+
+Output: `android\app\build\outputs\apk\release\app-release.apk`. It is release
+signed with the debug keystore, which is fine for sideloading on a friend's
+phone but not for Play Store upload.
+
+The script exists because this checkout lives under `Desktop\CAT project` and
+CMake/ninja cannot handle either the space or the resulting long object paths:
+
+- **Space in path** — ninja fails with `mkdir(...CAT_project/...)`. A junction
+  does not help because CMake resolves it back to the real spaced path, so the
+  script `robocopy`-mirrors the repo to `C:\mcg-build` and builds there. Build
+  from the mirror, never in place.
+- **MAX_PATH** — the Android codegen emits object paths over 260 characters.
+  The ninja bundled with the Android SDK (1.10.2) hard-fails on them even with
+  `LongPathsEnabled=1`; ninja ≥ 1.11 is required. The script installs
+  `cmake;3.31.4` via `sdkmanager`, swaps in ninja 1.13 if needed (keeping a
+  `.bak`), and pins it through `expo-build-properties` `android.cmakeVersion`
+  plus `cmake.dir` in `android/local.properties`.
+
+Install on a device with USB debugging:
+
+```powershell
+adb install -r C:\Users\<you>\Desktop\MyCareGuard.apk
+```
+
+The app is `com.mycareguard.app`. There is no emulator Bluetooth adapter, so
+Live mode only finds a real beacon on a physical phone; the emulator is useful
+only for checking that the UI boots and that permissions/cleartext config are
+correct.
+
+Other Windows notes that cost time:
+
+- Set `JAVA_HOME=C:\Program Files\Java\jdk-17` and
+  `ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk` before Gradle.
+- Pass `-PreactNativeArchitectures=arm64-v8a,x86_64` as one quoted argument.
+- `usesCleartextTraffic` must come from `expo-build-properties`; the top-level
+  `android.usesCleartextTraffic` key in `app.json` is silently ignored, and a
+  release build otherwise rejects `http://localhost` Haystack requests.

@@ -30,7 +30,6 @@
     },
     "android": {
       "package": "com.mycareguard.app",
-      "usesCleartextTraffic": true,
       "adaptiveIcon": {
         "backgroundColor": "#0F766E",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -50,7 +49,17 @@
           "modes": [
             "central"
           ],
+          "neverForLocation": true,
           "bluetoothAlwaysPermission": "MyCareGuard uses Bluetooth to stay connected to your care band and receive emergency alerts."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true,
+            "cmakeVersion": "3.31.4"
+          }
         }
       ]
     ]

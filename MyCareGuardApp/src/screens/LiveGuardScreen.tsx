@@ -22,6 +22,7 @@ import { AppButton, Card, Chip, Row, SectionHeader } from '../components/ui';
 import { getTetherOption } from '../constants';
 import { useApp } from '../context/AppContext';
 import { radius, spacing, tabularNums, typography } from '../theme';
+import { PROXIMITY_ZONE_LABEL } from '../utils/beacon';
 
 function greeting(): string {
   const hour = new Date().getHours();
@@ -58,6 +59,14 @@ export function LiveGuardScreen() {
       : telemetry.scanning
         ? { label: 'Scanning', tone: 'warning' as const }
         : { label: 'BLE offline', tone: 'critical' as const };
+
+  const zoneTone =
+    telemetry.proximityZone === 'immediate' ||
+    telemetry.proximityZone === 'near'
+      ? ('safe' as const)
+      : telemetry.proximityZone === 'far'
+        ? ('warning' as const)
+        : ('critical' as const);
 
   return (
     <SafeAreaView
@@ -112,6 +121,12 @@ export function LiveGuardScreen() {
             tone="neutral"
             size="sm"
             icon={Radio}
+          />
+          <Chip
+            label={PROXIMITY_ZONE_LABEL[telemetry.proximityZone]}
+            tone={zoneTone}
+            size="sm"
+            dot
           />
         </Row>
 

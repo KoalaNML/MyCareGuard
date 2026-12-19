@@ -40,6 +40,8 @@ export function useFinder(
       endpoint: settings.haystackEndpoint,
       accessoryId: settings.haystackAccessoryId,
       apiKey: settings.haystackApiKey,
+      advertisementKey: settings.haystackAdvertisementKey,
+      privateKey: settings.haystackPrivateKey,
       wearerId: settings.wearerId,
     });
   }, [
@@ -47,6 +49,8 @@ export function useFinder(
     settings.haystackEndpoint,
     settings.haystackAccessoryId,
     settings.haystackApiKey,
+    settings.haystackAdvertisementKey,
+    settings.haystackPrivateKey,
     settings.wearerId,
   ]);
 
@@ -144,6 +148,8 @@ export function useFinder(
     settings.haystackEndpoint,
     settings.haystackAccessoryId,
     settings.haystackApiKey,
+    settings.haystackAdvertisementKey,
+    settings.haystackPrivateKey,
     settings.wearerId,
   ]);
 
@@ -154,6 +160,8 @@ export function useFinder(
       endpoint: settings.haystackEndpoint,
       accessoryId: settings.haystackAccessoryId,
       apiKey: settings.haystackApiKey,
+      advertisementKey: settings.haystackAdvertisementKey,
+      privateKey: settings.haystackPrivateKey,
       wearerId: settings.wearerId,
     });
     return service.testConnection();
@@ -162,6 +170,8 @@ export function useFinder(
     settings.haystackEndpoint,
     settings.haystackAccessoryId,
     settings.haystackApiKey,
+    settings.haystackAdvertisementKey,
+    settings.haystackPrivateKey,
     settings.wearerId,
   ]);
 
