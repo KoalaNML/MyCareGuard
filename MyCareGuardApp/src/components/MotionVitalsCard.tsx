@@ -26,7 +26,6 @@ interface MotionVitalsCardProps {
   inactivitySeconds: number;
   steps: number;
   motionG: number;
-  isBuzzing: boolean;
 }
 
 function activityTone(activity: ActivityState): 'safe' | 'primary' | 'warning' {
@@ -44,7 +43,6 @@ export function MotionVitalsCard({
   inactivitySeconds,
   steps,
   motionG,
-  isBuzzing,
 }: MotionVitalsCardProps) {
   const { theme, settings } = useApp();
   const { colors } = theme;
@@ -120,12 +118,7 @@ export function MotionVitalsCard({
             {activityLabel(activity)}
           </Text>
         </View>
-        <Chip
-          label={isBuzzing ? 'Ringing' : activityLabel(activity)}
-          tone={isBuzzing ? 'warning' : tone}
-          dot
-          size="sm"
-        />
+        <Chip label={activityLabel(activity)} tone={tone} dot size="sm" />
       </View>
 
       <Text

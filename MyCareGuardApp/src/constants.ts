@@ -25,7 +25,6 @@ export const BLE_BEACON_STALE_MS = 5_000;
 /** EMA weight for the latest RSSI sample (100 ms advertisements). */
 export const RSSI_SMOOTHING_ALPHA = 0.22;
 
-export const COMMAND_BUZZ = 'BUZZ';
 export const COMMAND_STOP = 'STOP';
 
 export const HAYSTACK_DEFAULT_ENDPOINT =

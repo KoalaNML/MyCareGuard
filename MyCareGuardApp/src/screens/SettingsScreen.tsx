@@ -863,7 +863,7 @@ export function SettingsScreen() {
           <Divider />
           <SettingRow
             title="Firmware"
-            description="NimBLE GATT server on the ESP32-C3"
+            description="Bluedroid GATT server (ESP-IDF v6.1.1) on the ESP32-C3"
             value={wearer.firmware}
             icon={Zap}
             iconTone="safe"

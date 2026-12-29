@@ -72,7 +72,6 @@ export interface Telemetry {
   motionG: number;
   fall: 0 | 1;
   sos: 0 | 1;
-  isBuzzing: boolean;
   lastPacketAt: number;
   updatedAt: number;
   signalHistory: number[];

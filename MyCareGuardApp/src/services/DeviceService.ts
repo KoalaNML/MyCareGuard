@@ -16,7 +16,6 @@ import {
   BLE_RECONNECT_DELAY_MS,
   BLE_RSSI_POLL_MS,
   BLE_SCAN_TIMEOUT_MS,
-  COMMAND_BUZZ,
   COMMAND_STOP,
   RSSI_SMOOTHING_ALPHA,
 } from '../constants';
@@ -123,8 +122,8 @@ async function ensureBlePermissions(): Promise<void> {
  *
  * Simulation mode runs an on-device physics-ish model (RSSI walk, battery
  * drain, activity state machine). Live mode talks to the ESP32-C3 over
- * NimBLE via react-native-ble-plx. The public surface is identical in both
- * modes so the UI never needs to branch.
+ * Bluedroid (ESP-IDF v6.1.1) via react-native-ble-plx. The public surface is
+ * identical in both modes so the UI never needs to branch.
  */
 export class DeviceService {
   private listeners = new Set<TelemetryListener>();
@@ -146,7 +145,6 @@ export class DeviceService {
   private rssiInterval: ReturnType<typeof setInterval> | null = null;
   private scanTimeout: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
-  private buzzTimeout: ReturnType<typeof setTimeout> | null = null;
 
   private bleManager: BleManager | null = null;
   private liveDevice: Device | null = null;
@@ -203,7 +201,6 @@ export class DeviceService {
       motionG: this.simulation.motionG,
       fall: 0,
       sos: 0,
-      isBuzzing: false,
       lastPacketAt: now,
       updatedAt: now,
       signalHistory: [this.simulation.rssi],
@@ -352,7 +349,6 @@ export class DeviceService {
       distanceMeters: estimateDistanceMeters(this.simulation.rssi),
       fall: this.simulation.fall,
       sos: this.simulation.sos,
-      isBuzzing: false,
       error: null,
       charging: false,
     });
@@ -495,37 +491,17 @@ export class DeviceService {
   // Commands
   // ---------------------------------------------------------------------------
 
-  async buzz(): Promise<boolean> {
-    if (this.configuration.mode === 'simulation') {
-      this.flashBuzzing();
-      return true;
-    }
-
-    const sent = await this.writeCommand(COMMAND_BUZZ);
-    if (sent) {
-      this.flashBuzzing();
-    }
-    return sent;
-  }
-
-  async stopBandAlarm(): Promise<boolean> {
-    if (this.configuration.mode === 'simulation') {
-      this.setSnapshot({ isBuzzing: false, sos: 0 });
-      return true;
-    }
-    return this.writeCommand(COMMAND_STOP);
-  }
-
   async acknowledgeAlerts(): Promise<void> {
     if (this.configuration.mode === 'simulation') {
       this.simulation.fall = 0;
       this.simulation.sos = 0;
-      this.setSnapshot({ fall: 0, sos: 0, isBuzzing: false });
+      this.setSnapshot({ fall: 0, sos: 0 });
       return;
     }
 
+    // STOP clears the firmware's alert latch; there is no buzzer GPIO wired.
     await this.writeCommand(COMMAND_STOP);
-    this.setSnapshot({ fall: 0, sos: 0, isBuzzing: false });
+    this.setSnapshot({ fall: 0, sos: 0 });
   }
 
   async reconnect(): Promise<void> {
@@ -538,17 +514,6 @@ export class DeviceService {
     this.generation += 1;
     this.stopTransports();
     await this.startLiveScan(this.generation);
-  }
-
-  private flashBuzzing(): void {
-    if (this.buzzTimeout) {
-      clearTimeout(this.buzzTimeout);
-    }
-    this.setSnapshot({ isBuzzing: true });
-    this.buzzTimeout = setTimeout(() => {
-      this.buzzTimeout = null;
-      this.setSnapshot({ isBuzzing: false });
-    }, 1_600);
   }
 
   private async writeCommand(command: string): Promise<boolean> {
@@ -629,7 +594,6 @@ export class DeviceService {
       distanceMeters: 0,
       fall: 0,
       sos: 0,
-      isBuzzing: false,
       error: null,
       lastPacketAt: 0,
       signalHistory: [],
@@ -678,7 +642,7 @@ export class DeviceService {
         }
       }
 
-      // Prefer the connectable GATT band (full telemetry + BUZZ/STOP).
+      // Prefer the connectable GATT band (full FFE1 telemetry + STOP).
       // If an Apple Offline Finding key is configured, fall back to a
       // scan-only beacon match only when GATT is not found.
       await this.startGattScan(manager, generation);
@@ -779,7 +743,6 @@ export class DeviceService {
       distanceMeters: 0,
       fall: 0,
       sos: 0,
-      isBuzzing: false,
       error: null,
       lastPacketAt: 0,
       signalHistory: [],
@@ -1238,10 +1201,6 @@ export class DeviceService {
       clearTimeout(this.reconnectTimeout);
       this.reconnectTimeout = null;
     }
-    if (this.buzzTimeout) {
-      clearTimeout(this.buzzTimeout);
-      this.buzzTimeout = null;
-    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1254,7 +1213,6 @@ export class DeviceService {
       ...this.snapshot,
       ...patch,
       updatedAt: now,
-      isBuzzing: patch.isBuzzing ?? this.snapshot.isBuzzing,
     };
     this.emit();
   }

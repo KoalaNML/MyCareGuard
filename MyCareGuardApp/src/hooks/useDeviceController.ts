@@ -7,8 +7,6 @@ import type { AppSettings, Telemetry } from '../types';
 export interface DeviceController {
   telemetry: Telemetry;
   tetherThreshold: number;
-  buzzBand: () => Promise<boolean>;
-  stopBandAlarm: () => Promise<boolean>;
   acknowledgeDevice: () => Promise<void>;
   triggerFall: () => void;
   triggerSos: () => void;
@@ -62,8 +60,6 @@ export function useDeviceController(
     [service],
   );
 
-  const buzzBand = useCallback(() => service.buzz(), [service]);
-  const stopBandAlarm = useCallback(() => service.stopBandAlarm(), [service]);
   const acknowledgeDevice = useCallback(
     () => service.acknowledgeAlerts(),
     [service],
@@ -89,8 +85,6 @@ export function useDeviceController(
   return {
     telemetry,
     tetherThreshold,
-    buzzBand,
-    stopBandAlarm,
     acknowledgeDevice,
     triggerFall,
     triggerSos,

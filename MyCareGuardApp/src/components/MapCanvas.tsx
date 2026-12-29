@@ -1,8 +1,15 @@
-import { Compass, Crosshair, MapPin, Minus, Plus } from 'lucide-react-native';
+import {
+  Compass,
+  Crosshair,
+  MapPin,
+  Minus,
+  Plus,
+} from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  Image,
   PanResponder,
   Platform,
   Pressable,
@@ -12,23 +19,28 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import Svg, {
-  Circle,
-  G,
-  Line,
-  Polyline,
-  Rect,
-  Text as SvgText,
-} from 'react-native-svg';
+import Svg, { Circle, G, Polyline } from 'react-native-svg';
 
+import { HAYSTACK_TRAIL_HOURS } from '../constants';
 import { useApp } from '../context/AppContext';
 import { radius, spacing, tabularNums, typography } from '../theme';
 import type { GeoPoint, LocationReport } from '../types';
-import { clamp } from '../utils/geo';
+import { formatCoordinates } from '../utils/format';
+import { clamp, offsetGeoPoint } from '../utils/geo';
+import {
+  geoBounds,
+  latToWorldY,
+  lngToWorldX,
+  metersPerPixel,
+  TILE_SIZE,
+  tileUrl,
+  worldXToLng,
+  worldYToLat,
+  worldSize,
+  type BasemapStyle,
+} from '../utils/mapTiles';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-
-const METERS_PER_DEGREE = 111_320;
 
 interface MapCanvasProps {
   latest: LocationReport | null;
@@ -38,152 +50,15 @@ interface MapCanvasProps {
   style?: StyleProp<ViewStyle>;
 }
 
-interface RoadSpec {
-  offset: number;
-  width: number;
-}
-
-interface BlockSpec {
-  east: number;
-  north: number;
-  width: number;
-  height: number;
-  alt: boolean;
-}
-
-interface ParkSpec {
-  east: number;
-  north: number;
-  width: number;
-  height: number;
-}
-
-interface LabelSpec {
-  east: number;
-  north: number;
-  text: string;
-  rotation: number;
-  size: number;
-}
-
-interface Decor {
-  vertical: RoadSpec[];
-  horizontal: RoadSpec[];
-  blocks: BlockSpec[];
-  parks: ParkSpec[];
-  water: { east: number; north: number }[];
-  labels: LabelSpec[];
-}
-
-function seededRandom(seed: number): () => number {
-  let state = seed % 4294967296;
-  return () => {
-    state = (state * 1664525 + 1013904223) % 4294967296;
-    return state / 4294967296;
-  };
-}
-
-function buildDecor(): Decor {
-  const random = seededRandom(20260418);
-
-  const vertical: RoadSpec[] = [];
-  for (let index = -8; index <= 8; index += 1) {
-    vertical.push({
-      offset: index * 112 + (random() - 0.5) * 14,
-      width: index % 3 === 0 ? 12 : 5,
-    });
-  }
-
-  const horizontal: RoadSpec[] = [];
-  for (let index = -7; index <= 7; index += 1) {
-    horizontal.push({
-      offset: index * 124 + (random() - 0.5) * 12,
-      width: index % 4 === 0 ? 13 : 5,
-    });
-  }
-
-  const blocks: BlockSpec[] = [];
-  for (let column = -7; column <= 7; column += 1) {
-    for (let row = -6; row <= 6; row += 1) {
-      if ((column + row + 24) % 9 === 0) {
-        continue;
-      }
-      blocks.push({
-        east: column * 112 + 56 + (random() - 0.5) * 12,
-        north: row * 124 + 62 + (random() - 0.5) * 12,
-        width: 72 + random() * 24,
-        height: 78 + random() * 28,
-        alt: random() > 0.5,
-      });
-    }
-  }
-
-  const parks: ParkSpec[] = [
-    { east: -228, north: 196, width: 186, height: 132 },
-    { east: 246, north: -214, width: 148, height: 166 },
-    { east: 138, north: 306, width: 132, height: 96 },
-  ];
-
-  const water = Array.from({ length: 20 }, (_, index) => ({
-    east: -1080 + index * 116,
-    north: 356 + Math.sin(index * 0.68) * 32 + (random() - 0.5) * 14,
-  }));
-
-  const labels: LabelSpec[] = [
-    {
-      east: -148,
-      north: 54,
-      text: 'JALAN SUNGAI DUA',
-      rotation: 0,
-      size: 8,
-    },
-    { east: 210, north: -152, text: 'USM MINDEN', rotation: 0, size: 9 },
-    { east: -64, north: 286, text: 'GELUGOR', rotation: 0, size: 10 },
-    {
-      east: 44,
-      north: -74,
-      text: 'PERSIARAN BUKIT GAMBIR',
-      rotation: -90,
-      size: 7.5,
-    },
-  ];
-
-  return { vertical, horizontal, blocks, parks, water, labels };
-}
-
-function mixHex(from: string, to: string, ratio: number): string {
-  const parse = (value: string): number[] => {
-    const normalized = value.replace('#', '');
-    if (normalized.length !== 6) {
-      return [13, 148, 136];
-    }
-    return [
-      parseInt(normalized.slice(0, 2), 16),
-      parseInt(normalized.slice(2, 4), 16),
-      parseInt(normalized.slice(4, 6), 16),
-    ];
-  };
-
-  const start = parse(from);
-  const end = parse(to);
-  const t = clamp(ratio, 0, 1);
-  const channel = (index: number) =>
-    Math.round(start[index] + (end[index] - start[index]) * t)
-      .toString(16)
-      .padStart(2, '0');
-
-  return `#${channel(0)}${channel(1)}${channel(2)}`;
-}
-
-function chooseScaleMeters(scale: number): { meters: number; pixels: number } {
-  const options = [10, 20, 50, 100, 200, 500];
+function chooseScaleMeters(metersPerPx: number): { meters: number; pixels: number } {
+  const options = [10, 20, 50, 100, 200, 500, 1000, 2000];
   let meters = options[0];
   for (const option of options) {
-    if (option * scale <= 118) {
+    if (option / metersPerPx <= 96) {
       meters = option;
     }
   }
-  return { meters, pixels: meters * scale };
+  return { meters, pixels: meters / metersPerPx };
 }
 
 export function MapCanvas({
@@ -193,21 +68,22 @@ export function MapCanvas({
   geofenceRadius,
   style,
 }: MapCanvasProps) {
-  const { theme } = useApp();
-  const { colors, map } = theme;
+  const { theme, wearer } = useApp();
+  const { colors, map, scheme } = theme;
 
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [center, setCenter] = useState<GeoPoint>(geofenceCenter);
+  const [zoom, setZoom] = useState(16.5);
 
-  const panRef = useRef(pan);
-  panRef.current = pan;
-  const panStart = useRef({ x: 0, y: 0 });
+  const centerRef = useRef(center);
+  centerRef.current = center;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const panStart = useRef<{ x: number; y: number; zoom: number } | null>(null);
+  const fittedKey = useRef('');
 
   const pulse = useRef(new Animated.Value(0)).current;
   const targetPulse = useRef(new Animated.Value(0)).current;
-
-  const decor = useMemo(() => buildDecor(), []);
 
   useEffect(() => {
     const loop = Animated.loop(
@@ -237,6 +113,88 @@ export function MapCanvas({
     }).start();
   }, [latest, targetPulse]);
 
+  const { width, height } = size;
+  const ready = width > 0 && height > 0;
+  // The location sheet floats over the lower part of the map.
+  const sheetHeight = clamp(height * 0.44, 140, 320);
+  const anchorX = width / 2;
+  const anchorY = Math.max(60, (height - sheetHeight) / 2);
+
+  const trailReports = useMemo(() => {
+    const valid = breadcrumb.filter(
+      (report) => Number.isFinite(report.lat) && Number.isFinite(report.lng),
+    );
+    const newest = valid.reduce(
+      (max, report) => Math.max(max, report.timestamp),
+      0,
+    );
+    const cutoff = newest - HAYSTACK_TRAIL_HOURS * 60 * 60 * 1000;
+    const last24h = valid.filter((report) => report.timestamp >= cutoff);
+    return last24h.length > 0 ? last24h : valid;
+  }, [breadcrumb]);
+
+  const fitToData = useCallback(() => {
+    if (!ready) {
+      return;
+    }
+    const points: GeoPoint[] = [
+      geofenceCenter,
+      offsetGeoPoint(geofenceCenter, -geofenceRadius, -geofenceRadius),
+      offsetGeoPoint(geofenceCenter, geofenceRadius, geofenceRadius),
+      ...trailReports.map((report) => ({
+        latitude: report.lat,
+        longitude: report.lng,
+      })),
+    ];
+    if (latest) {
+      points.push({ latitude: latest.lat, longitude: latest.lng });
+    }
+
+    const bounds = geoBounds(points);
+    const referenceZoom = 16;
+    const minX = lngToWorldX(bounds.minLng, referenceZoom);
+    const maxX = lngToWorldX(bounds.maxLng, referenceZoom);
+    const minY = latToWorldY(bounds.maxLat, referenceZoom);
+    const maxY = latToWorldY(bounds.minLat, referenceZoom);
+
+    const availableWidth = Math.max(80, width - 72);
+    const availableHeight = Math.max(80, height - sheetHeight - 72);
+    const spanX = Math.max(maxX - minX, 1);
+    const spanY = Math.max(maxY - minY, 1);
+    const rawZoom =
+      referenceZoom +
+      Math.log2(Math.min(availableWidth / spanX, availableHeight / spanY));
+    const nextZoom = clamp(Math.round(rawZoom * 4) / 4, 12, 18.5);
+    const factor = 2 ** (nextZoom - referenceZoom);
+
+    setZoom(nextZoom);
+    setCenter({
+      latitude: worldYToLat(((minY + maxY) / 2) * factor, nextZoom),
+      longitude: worldXToLng(((minX + maxX) / 2) * factor, nextZoom),
+    });
+  }, [
+    ready,
+    width,
+    height,
+    sheetHeight,
+    geofenceCenter,
+    geofenceRadius,
+    trailReports,
+    latest,
+  ]);
+
+  useEffect(() => {
+    if (!ready) {
+      return;
+    }
+    const key = `${wearer.id}:${trailReports.length > 0 || latest ? 'data' : 'empty'}`;
+    if (fittedKey.current === key) {
+      return;
+    }
+    fittedKey.current = key;
+    fitToData();
+  }, [ready, wearer.id, trailReports.length, latest, fitToData]);
+
   const panResponder = useMemo(
     () =>
       PanResponder.create({
@@ -244,107 +202,114 @@ export function MapCanvas({
         onMoveShouldSetPanResponder: (_, gesture) =>
           Math.abs(gesture.dx) > 3 || Math.abs(gesture.dy) > 3,
         onPanResponderGrant: () => {
-          panStart.current = panRef.current;
+          panStart.current = {
+            x: lngToWorldX(centerRef.current.longitude, zoomRef.current),
+            y: latToWorldY(centerRef.current.latitude, zoomRef.current),
+            zoom: zoomRef.current,
+          };
         },
         onPanResponderMove: (_, gesture) => {
-          const limit = 560;
-          const next = {
-            x: clamp(panStart.current.x + gesture.dx, -limit, limit),
-            y: clamp(panStart.current.y + gesture.dy, -limit, limit),
-          };
-          panRef.current = next;
-          setPan(next);
+          const start = panStart.current;
+          if (!start) {
+            return;
+          }
+          const nextX = start.x - gesture.dx;
+          const nextY = clamp(start.y - gesture.dy, 0, worldSize(start.zoom));
+          setCenter({
+            latitude: worldYToLat(nextY, start.zoom),
+            longitude: worldXToLng(nextX, start.zoom),
+          });
+        },
+        onPanResponderRelease: () => {
+          panStart.current = null;
+        },
+        onPanResponderTerminate: () => {
+          panStart.current = null;
         },
         onPanResponderTerminationRequest: () => true,
       }),
     [],
   );
 
-  const { width, height } = size;
-  const ready = width > 0 && height > 0;
-
-  const baseScale = ready
-    ? Math.min(width, height) / Math.max(geofenceRadius * 4.6, 12)
-    : 0.7;
-  const scale = baseScale * zoom;
-
-  const latitudeRadians = (geofenceCenter.latitude * Math.PI) / 180;
-  const metersPerDegreeLng =
-    METERS_PER_DEGREE * Math.cos(latitudeRadians);
-
   const project = useCallback(
-    (point: GeoPoint): { x: number; y: number } => {
-      const east =
-        (point.longitude - geofenceCenter.longitude) * metersPerDegreeLng;
-      const north =
-        (point.latitude - geofenceCenter.latitude) * METERS_PER_DEGREE;
-      return {
-        x: width / 2 + east * scale + pan.x,
-        y: height / 2 - north * scale + pan.y,
-      };
-    },
-    [
-      width,
-      height,
-      metersPerDegreeLng,
-      geofenceCenter.longitude,
-      geofenceCenter.latitude,
-      scale,
-      pan.x,
-      pan.y,
-    ],
+    (point: GeoPoint): { x: number; y: number } => ({
+      x: anchorX + lngToWorldX(point.longitude, zoom) - lngToWorldX(center.longitude, zoom),
+      y: anchorY + latToWorldY(point.latitude, zoom) - latToWorldY(center.latitude, zoom),
+    }),
+    [anchorX, anchorY, zoom, center.longitude, center.latitude],
   );
 
-  const toScreen = (east: number, north: number): { x: number; y: number } => ({
-    x: width / 2 + east * scale + pan.x,
-    y: height / 2 - north * scale + pan.y,
-  });
+  const basemapStyle: BasemapStyle = scheme === 'dark' ? 'dark_all' : 'light_all';
 
-  const fenceCenter = project(geofenceCenter);
-  const fenceRadius = geofenceRadius * scale;
-
-  const trail = useMemo(() => {
+  const tiles = useMemo(() => {
     if (!ready) {
       return [];
     }
-    return breadcrumb
-      .filter((report) => Number.isFinite(report.lat) && Number.isFinite(report.lng))
-      .slice(-30)
-      .map((report, index, list) => {
-        const position = project({
-          latitude: report.lat,
-          longitude: report.lng,
+    const tileZoom = clamp(Math.round(zoom), 10, 19);
+    const factor = 2 ** (zoom - tileZoom);
+    const tileSpan = TILE_SIZE * factor;
+    const centerX = lngToWorldX(center.longitude, tileZoom);
+    const centerY = latToWorldY(center.latitude, tileZoom);
+    const tileCount = 2 ** tileZoom;
+
+    const minTileX = Math.floor((centerX - anchorX / factor) / TILE_SIZE);
+    const maxTileX = Math.floor((centerX + (width - anchorX) / factor) / TILE_SIZE);
+    const minTileY = Math.max(
+      0,
+      Math.floor((centerY - anchorY / factor) / TILE_SIZE),
+    );
+    const maxTileY = Math.min(
+      tileCount - 1,
+      Math.floor((centerY + (height - anchorY) / factor) / TILE_SIZE),
+    );
+
+    const list: {
+      key: string;
+      uri: string;
+      left: number;
+      top: number;
+      span: number;
+    }[] = [];
+    for (let tx = minTileX; tx <= maxTileX; tx += 1) {
+      for (let ty = minTileY; ty <= maxTileY; ty += 1) {
+        const wrappedX = ((tx % tileCount) + tileCount) % tileCount;
+        list.push({
+          key: `${tileZoom}/${wrappedX}/${ty}`,
+          uri: tileUrl(basemapStyle, tileZoom, wrappedX, ty),
+          left: (tx * TILE_SIZE - centerX) * factor + anchorX,
+          top: (ty * TILE_SIZE - centerY) * factor + anchorY,
+          span: tileSpan + 0.6,
         });
-        return {
-          ...position,
-          timestamp: report.timestamp,
-          ratio: list.length > 1 ? index / (list.length - 1) : 1,
-        };
-      });
-  }, [breadcrumb, ready, project]);
+      }
+    }
+    return list;
+  }, [ready, zoom, center.longitude, center.latitude, width, height, anchorX, anchorY, basemapStyle]);
 
-  const latestPoint = latest ? project({ latitude: latest.lat, longitude: latest.lng }) : null;
+  const trail = useMemo(
+    () =>
+      trailReports.map((report) => ({
+        ...project({ latitude: report.lat, longitude: report.lng }),
+        timestamp: report.timestamp,
+      })),
+    [trailReports, project],
+  );
+  const trailPoints = trail.map((point) => `${point.x},${point.y}`).join(' ');
+
+  const latestPoint = latest
+    ? project({ latitude: latest.lat, longitude: latest.lng })
+    : null;
+  const metersPerPx = metersPerPixel(center.latitude, zoom);
+  const fenceCenter = project(geofenceCenter);
+  const fenceRadius = geofenceRadius / metersPerPx;
   const accuracyRadius = latest
-    ? Math.max(latest.confidence * scale, 9)
+    ? clamp(latest.confidence / metersPerPx, 9, 220)
     : 0;
-
-  const waterPoints = decor.water
-    .map((point) => {
-      const screen = toScreen(point.east, point.north);
-      return `${screen.x},${screen.y}`;
-    })
-    .join(' ');
-
-  const scaleMeters = chooseScaleMeters(scale);
+  const scale = chooseScaleMeters(metersPerPx);
 
   const zoomBy = (delta: number) => {
-    setZoom((current) => clamp(current + delta, 0.65, 2.6));
-  };
-
-  const recenter = () => {
-    setPan({ x: 0, y: 0 });
-    panRef.current = { x: 0, y: 0 };
-    setZoom(1);
+    setZoom((current) =>
+      clamp(Math.round((current + delta) * 4) / 4, 12, 18.5),
+    );
   };
 
   return (
@@ -356,172 +321,30 @@ export function MapCanvas({
         setSize({ width: layoutWidth, height: layoutHeight });
       }}
     >
-      {ready ? (
-        <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers}>
-          <Svg width={width} height={height}>
-            <Rect width={width} height={height} fill={map.background} />
+      <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers}>
+        {tiles.map((tile) => (
+          <Image
+            key={tile.key}
+            source={{ uri: tile.uri }}
+            resizeMode="stretch"
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: tile.left,
+              top: tile.top,
+              width: tile.span,
+              height: tile.span,
+            }}
+          />
+        ))}
 
-            {decor.blocks.map((block, index) => {
-              const topLeft = toScreen(
-                block.east - block.width / 2,
-                block.north + block.height / 2,
-              );
-              const blockWidth = block.width * scale;
-              const blockHeight = block.height * scale;
-              if (
-                topLeft.x + blockWidth < -40 ||
-                topLeft.x > width + 40 ||
-                topLeft.y + blockHeight < -40 ||
-                topLeft.y > height + 40
-              ) {
-                return null;
-              }
-              return (
-                <Rect
-                  key={`block-${index}`}
-                  x={topLeft.x}
-                  y={topLeft.y}
-                  width={blockWidth}
-                  height={blockHeight}
-                  rx={2.5}
-                  fill={block.alt ? map.block : map.blockAlt}
-                />
-              );
-            })}
-
-            {decor.parks.map((park, index) => {
-              const topLeft = toScreen(
-                park.east - park.width / 2,
-                park.north + park.height / 2,
-              );
-              return (
-                <Rect
-                  key={`park-${index}`}
-                  x={topLeft.x}
-                  y={topLeft.y}
-                  width={park.width * scale}
-                  height={park.height * scale}
-                  rx={8}
-                  fill={map.park}
-                  stroke={map.parkEdge}
-                  strokeWidth={1}
-                />
-              );
-            })}
-
-            <Polyline
-              points={waterPoints}
-              fill="none"
-              stroke={map.water}
-              strokeWidth={Math.max(18, 52 * scale)}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity={0.95}
-            />
-            <Polyline
-              points={waterPoints}
-              fill="none"
-              stroke={map.background}
-              strokeWidth={Math.max(10, 30 * scale)}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity={0.16}
-            />
-
-            {decor.vertical.map((road, index) => {
-              const x = toScreen(road.offset, 0).x;
-              const casing = Math.max(3, road.width * (0.7 + zoom * 0.3));
-              return (
-                <G key={`vroad-${index}`}>
-                  <Line
-                    x1={x}
-                    y1={-60}
-                    x2={x}
-                    y2={height + 60}
-                    stroke={map.roadCasing}
-                    strokeWidth={casing + 2.5}
-                  />
-                  <Line
-                    x1={x}
-                    y1={-60}
-                    x2={x}
-                    y2={height + 60}
-                    stroke={map.road}
-                    strokeWidth={casing}
-                  />
-                </G>
-              );
-            })}
-
-            {decor.horizontal.map((road, index) => {
-              const y = toScreen(0, road.offset).y;
-              const casing = Math.max(3, road.width * (0.7 + zoom * 0.3));
-              return (
-                <G key={`hroad-${index}`}>
-                  <Line
-                    x1={-60}
-                    y1={y}
-                    x2={width + 60}
-                    y2={y}
-                    stroke={map.roadCasing}
-                    strokeWidth={casing + 2.5}
-                  />
-                  <Line
-                    x1={-60}
-                    y1={y}
-                    x2={width + 60}
-                    y2={y}
-                    stroke={map.road}
-                    strokeWidth={casing}
-                  />
-                </G>
-              );
-            })}
-
-            <Line
-              x1={toScreen(-620, -360).x}
-              y1={toScreen(-620, -360).y}
-              x2={toScreen(660, 380).x}
-              y2={toScreen(660, 380).y}
-              stroke={map.roadCasing}
-              strokeWidth={Math.max(6, 22 * scale)}
-            />
-            <Line
-              x1={toScreen(-620, -360).x}
-              y1={toScreen(-620, -360).y}
-              x2={toScreen(660, 380).x}
-              y2={toScreen(660, 380).y}
-              stroke={map.road}
-              strokeWidth={Math.max(4, 17 * scale)}
-            />
-
-            {decor.labels.map((label, index) => {
-              const position = toScreen(label.east, label.north);
-              if (
-                position.x < -60 ||
-                position.x > width + 60 ||
-                position.y < -30 ||
-                position.y > height + 30
-              ) {
-                return null;
-              }
-              return (
-                <SvgText
-                  key={`label-${index}`}
-                  x={position.x}
-                  y={position.y}
-                  fill={map.roadLabel}
-                  fontSize={label.size}
-                  fontWeight="700"
-                  letterSpacing={0.8}
-                  textAnchor="middle"
-                  transform={`rotate(${label.rotation} ${position.x} ${position.y})`}
-                >
-                  {label.text}
-                </SvgText>
-              );
-            })}
-
+        {ready ? (
+          <Svg
+            width={width}
+            height={height}
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+          >
             <Circle
               cx={fenceCenter.x}
               cy={fenceCenter.y}
@@ -529,41 +352,32 @@ export function MapCanvas({
               fill={colors.safe}
               fillOpacity={0.08}
               stroke={colors.safe}
-              strokeOpacity={0.7}
-              strokeWidth={1.4}
+              strokeOpacity={0.75}
+              strokeWidth={1.6}
               strokeDasharray="6 6"
             />
-            <Circle
-              cx={fenceCenter.x}
-              cy={fenceCenter.y}
-              r={Math.max(fenceRadius, 1) * 0.62}
-              fill="none"
-              stroke={colors.safe}
-              strokeOpacity={0.28}
-              strokeWidth={1}
-              strokeDasharray="2 8"
-            />
 
-            {trail.slice(1).map((point, index) => {
-              const previous = trail[index];
-              const color = mixHex(
-                colors.textSubtle,
-                colors.primary,
-                0.25 + point.ratio * 0.75,
-              );
-              return (
-                <Line
-                  key={`trail-${index}`}
-                  x1={previous.x}
-                  y1={previous.y}
-                  x2={point.x}
-                  y2={point.y}
-                  stroke={color}
-                  strokeWidth={3}
+            {trail.length > 1 ? (
+              <G>
+                <Polyline
+                  points={trailPoints}
+                  fill="none"
+                  stroke={colors.surface}
+                  strokeWidth={6}
+                  strokeOpacity={0.7}
                   strokeLinecap="round"
+                  strokeLinejoin="round"
                 />
-              );
-            })}
+                <Polyline
+                  points={trailPoints}
+                  fill="none"
+                  stroke={colors.primary}
+                  strokeWidth={3.2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </G>
+            ) : null}
 
             {trail.map((point, index) =>
               index % 4 === 0 || index === trail.length - 1 ? (
@@ -571,11 +385,11 @@ export function MapCanvas({
                   key={`trail-dot-${index}`}
                   cx={point.x}
                   cy={point.y}
-                  r={index === trail.length - 1 ? 3.6 : 2.4}
-                  fill={colors.primary}
-                  fillOpacity={index === trail.length - 1 ? 1 : 0.55}
-                  stroke={map.background}
-                  strokeWidth={1.2}
+                  r={index === 0 ? 4 : index === trail.length - 1 ? 3.6 : 2.4}
+                  fill={index === 0 ? colors.surface : colors.primary}
+                  stroke={colors.primary}
+                  strokeWidth={1.4}
+                  fillOpacity={index === trail.length - 1 ? 1 : 0.85}
                 />
               ) : null,
             )}
@@ -668,8 +482,8 @@ export function MapCanvas({
               </G>
             ) : null}
           </Svg>
-        </View>
-      ) : null}
+        ) : null}
+      </View>
 
       <View pointerEvents="box-none" style={styles.overlay}>
         <View style={styles.topRow}>
@@ -682,9 +496,7 @@ export function MapCanvas({
               },
             ]}
           >
-            <View
-              style={[styles.badgeIcon, { backgroundColor: colors.primarySoft }]}
-            >
+            <View style={[styles.badgeIcon, { backgroundColor: colors.primarySoft }]}>
               <MapPin size={13} color={colors.primaryText} strokeWidth={2.3} />
             </View>
             <View>
@@ -694,12 +506,16 @@ export function MapCanvas({
                   { color: colors.textSubtle, fontSize: 8.5 },
                 ]}
               >
-                CURRENT VIEW
+                MAP CENTER
               </Text>
               <Text
-                style={[typography.caption, { color: colors.text, fontWeight: '700' }]}
+                style={[
+                  typography.caption,
+                  tabularNums,
+                  { color: colors.text, fontWeight: '700', fontSize: 11.5 },
+                ]}
               >
-                Gelugor · Penang
+                {formatCoordinates(center.latitude, center.longitude)}
               </Text>
             </View>
           </View>
@@ -714,7 +530,7 @@ export function MapCanvas({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Zoom in"
-                onPress={() => zoomBy(0.32)}
+                onPress={() => zoomBy(0.75)}
                 style={({ pressed }) => [
                   styles.controlButton,
                   pressed && { opacity: 0.6 },
@@ -728,7 +544,7 @@ export function MapCanvas({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Zoom out"
-                onPress={() => zoomBy(-0.32)}
+                onPress={() => zoomBy(-0.75)}
                 style={({ pressed }) => [
                   styles.controlButton,
                   pressed && { opacity: 0.6 },
@@ -740,8 +556,8 @@ export function MapCanvas({
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Recentre map on the safe zone"
-              onPress={recenter}
+              accessibilityLabel="Fit the 24-hour trail and latest beacon"
+              onPress={fitToData}
               style={({ pressed }) => [
                 styles.iconButton,
                 {
@@ -756,7 +572,7 @@ export function MapCanvas({
           </View>
         </View>
 
-        <View style={styles.topRow}>
+        <View style={styles.bottomRow}>
           <View
             style={[
               styles.scaleBadge,
@@ -777,7 +593,7 @@ export function MapCanvas({
                 style={[
                   styles.scaleRule,
                   {
-                    width: Math.max(24, scaleMeters.pixels),
+                    width: Math.max(24, scale.pixels),
                     backgroundColor: colors.textSecondary,
                   },
                 ]}
@@ -796,7 +612,26 @@ export function MapCanvas({
                 { color: colors.textMuted, fontSize: 10 },
               ]}
             >
-              {scaleMeters.meters} m
+              {scale.meters} m
+            </Text>
+          </View>
+
+          <View
+            style={[
+              styles.attribution,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                typography.caption,
+                { color: colors.textSubtle, fontSize: 8.5 },
+              ]}
+            >
+              © OpenStreetMap · © CARTO
             </Text>
           </View>
 
@@ -859,6 +694,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  bottomRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   locationBadge: {
     flexDirection: 'row',
@@ -923,6 +765,12 @@ const styles = StyleSheet.create({
   scaleTick: {
     width: 2,
     height: 7,
+  },
+  attribution: {
+    borderWidth: 1,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
   },
   compass: {
     flexDirection: 'row',

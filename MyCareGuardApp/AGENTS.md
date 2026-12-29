@@ -81,17 +81,19 @@ Data flow: `AppProvider` is the single source of truth. Screens read from
 - Notify characteristic `0000ffe1-0000-1000-8000-00805f9b34fb`; the code
   discovers all services and matches any characteristic ending in `ffe1`,
   falling back to service `0000ffe0-…`.
-- Notify payload: `{"fall":0|1,"sos":0|1,"activity":"walking"|"resting"|"inactive","bat":85}`
-- Commands are UTF-8 from the app to the same characteristic: `BUZZ` to ring,
-  `STOP` to silence.
+- Firmware uses ESP-IDF v6.1.1 **Bluedroid** (not NimBLE); `bat` is a fixed
+  placeholder `100` (no battery ADC wired) and telemetry also includes `"g":X.XX`.
+- No buzzer is wired on the ESP32-C3, so the app has no Ring/Vibrate or Silence
+  buzzer controls. Acknowledging an alert sends `STOP` to clear the firmware's
+  alert latch and stops the phone's vibration.
 - RSSI is polled every 1000 ms; reconnect retries every 5 s.
 - If an Apple Offline Finding advertisement key is configured
   (`haystackAdvertisementKey`), Live mode instead runs a scan-only beacon path:
   it matches `0x004C` manufacturer data (`12 19` type/length) against the key,
   smooths advertisement RSSI with an EMA, maps it to
   `Immediate / Near / Far / Out of range`, and feeds the existing
-  `Telemetry.linkState` tether alarm. The beacon is non-connectable, so
-  `BUZZ`/`STOP` commands need the GATT firmware instead.
+  `Telemetry.linkState` tether alarm. The beacon is non-connectable, so GATT
+  telemetry and `STOP` need the connectable band firmware instead.
 - Android gates BLE behind runtime permissions even when they are declared in the
   manifest. `ensureBlePermissions()` requests `BLUETOOTH_SCAN` +
   `BLUETOOTH_CONNECT` on API 31+ and `ACCESS_FINE_LOCATION` on older releases
@@ -114,8 +116,10 @@ Data flow: `AppProvider` is the single source of truth. Screens read from
   `-48 … -88 dBm`, battery drains slowly, and triggers reset cleanly.
 - Emergency titles are exactly `FALL DETECTED`, `MANUAL SOS PRESSED`,
   `PROXIMITY TETHER BROKEN`; stacking is prevented by an alert cooldown.
-- The custom SVG map (`MapCanvas`) replaces `react-native-maps` on purpose — no
-  Google Maps key and no Expo Go native crash. Keep it dependency-free.
+- `MapCanvas` renders real Web Mercator basemap tiles from CARTO/OpenStreetMap
+  (no API key, no native module) with an SVG overlay for the 24-hour trail,
+  latest beacon, accuracy circle and geofence. Projection math lives in
+  `src/utils/mapTiles.ts`; keep it dependency-free.
 
 ## Expo / native rules
 

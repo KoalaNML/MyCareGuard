@@ -11,7 +11,7 @@ export const WEARERS: Record<WearerId, Wearer> = {
     accent: '#0D9488',
     bandName: 'MyCareGuard-Band',
     bandSerial: 'MCG-C3-8F21',
-    firmware: 'NimBLE v1.4.2',
+    firmware: 'Bluedroid · ESP-IDF v6.1.1',
     baselineBattery: 87,
     baselineSteps: 2_146,
     baseLocation: {
@@ -31,7 +31,7 @@ export const WEARERS: Record<WearerId, Wearer> = {
     accent: '#7C3AED',
     bandName: 'MyCareGuard-Band',
     bandSerial: 'MCG-C3-A417',
-    firmware: 'NimBLE v1.4.2',
+    firmware: 'Bluedroid · ESP-IDF v6.1.1',
     baselineBattery: 64,
     baselineSteps: 4_508,
     baseLocation: {

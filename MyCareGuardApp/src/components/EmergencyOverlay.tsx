@@ -6,7 +6,6 @@ import {
   PhoneCall,
   Timer,
   TriangleExclamationPoint,
-  Volume2,
 } from 'lucide-react-native';
 import React, { useEffect, useRef } from 'react';
 import {
@@ -42,7 +41,6 @@ export function EmergencyOverlay() {
     activeAlert,
     settings,
     acknowledgeAlert,
-    silenceBandAlarm,
     callEmergencyContact,
     showToast,
   } = useApp();
@@ -228,20 +226,6 @@ export function EmergencyOverlay() {
               </LinearGradient>
             </Pressable>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Silence the band buzzer without acknowledging"
-              onPress={() => {
-                void silenceBandAlarm();
-              }}
-              style={({ pressed }) => [
-                styles.silenceButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Volume2 size={17} color="rgba(255,255,255,0.86)" strokeWidth={2.2} />
-              <Text style={styles.silenceText}>Silence band buzzer</Text>
-            </Pressable>
           </View>
 
           <View style={styles.slideWrap}>
@@ -251,9 +235,9 @@ export function EmergencyOverlay() {
               }}
             />
             <Text style={styles.footerNote}>
-              Acknowledging stops the phone alarm, closes this screen and sends
-              STOP to the band. If you cannot reach {activeAlert.wearerName},
-              call their emergency contact immediately.
+              Acknowledging stops the phone alarm and closes this screen. If you
+              cannot reach {activeAlert.wearerName}, call their emergency
+              contact immediately.
             </Text>
           </View>
         </ScrollView>
@@ -475,22 +459,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 1,
     fontVariant: ['tabular-nums'],
-  },
-  silenceButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    minHeight: 46,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)',
-    backgroundColor: 'rgba(255,255,255,0.06)',
-  },
-  silenceText: {
-    color: 'rgba(255,255,255,0.86)',
-    fontSize: 13.5,
-    fontWeight: '700',
   },
   pressed: {
     opacity: 0.82,

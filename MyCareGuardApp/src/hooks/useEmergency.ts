@@ -23,7 +23,6 @@ export interface EmergencyController {
   tetherGraceRemaining: number | null;
   acknowledge: () => Promise<void>;
   dismiss: () => void;
-  silenceBand: () => Promise<boolean>;
 }
 
 interface UseEmergencyArgs {
@@ -33,7 +32,6 @@ interface UseEmergencyArgs {
   wearer: Wearer;
   hydrated: boolean;
   onAcknowledgeDevice: () => Promise<void>;
-  onStopBandAlarm: () => Promise<boolean>;
 }
 
 function buildAlertContent(
@@ -76,7 +74,6 @@ export function useEmergency({
   wearer,
   hydrated,
   onAcknowledgeDevice,
-  onStopBandAlarm,
 }: UseEmergencyArgs): EmergencyController {
   const [alert, setAlert] = useState<EmergencyAlert | null>(null);
   const [history, setHistory] = useState<EmergencyAlert[]>([]);
@@ -96,7 +93,6 @@ export function useEmergency({
   });
   const belowSinceRef = useRef<number | null>(null);
   const acknowledgeDeviceRef = useRef(onAcknowledgeDevice);
-  const stopBandAlarmRef = useRef(onStopBandAlarm);
 
   useEffect(() => {
     telemetryRef.current = telemetry;
@@ -104,15 +100,7 @@ export function useEmergency({
     wearerRef.current = wearer;
     locationRef.current = latestLocation;
     acknowledgeDeviceRef.current = onAcknowledgeDevice;
-    stopBandAlarmRef.current = onStopBandAlarm;
-  }, [
-    telemetry,
-    settings,
-    wearer,
-    latestLocation,
-    onAcknowledgeDevice,
-    onStopBandAlarm,
-  ]);
+  }, [telemetry, settings, wearer, latestLocation, onAcknowledgeDevice]);
 
   const raise = useCallback((kind: AlertKind) => {
     if (alertRef.current) {
@@ -254,7 +242,7 @@ export function useEmergency({
     try {
       await acknowledgeDeviceRef.current();
     } catch {
-      // The overlay still closes; the band can be silenced manually later.
+      // The overlay still closes even if the band is out of range.
     }
   }, []);
 
@@ -277,20 +265,11 @@ export function useEmergency({
     setTetherGraceRemaining(null);
   }, []);
 
-  const silenceBand = useCallback(async () => {
-    try {
-      return await stopBandAlarmRef.current();
-    } catch {
-      return false;
-    }
-  }, []);
-
   return {
     alert,
     history,
     tetherGraceRemaining,
     acknowledge,
     dismiss,
-    silenceBand,
   };
 }

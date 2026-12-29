@@ -52,7 +52,6 @@ interface AppContextValue {
   showToast: (message: string, tone?: ToastTone) => void;
   dismissToast: () => void;
   selectWearer: (id: Wearer['id']) => void;
-  buzzBand: () => Promise<void>;
   locateWearer: () => void;
   reconnectBand: () => Promise<void>;
   triggerFall: () => void;
@@ -60,7 +59,6 @@ interface AppContextValue {
   triggerWander: () => void;
   resetSimulation: () => void;
   acknowledgeAlert: () => Promise<void>;
-  silenceBandAlarm: () => Promise<void>;
   callEmergencyContact: () => Promise<{ ok: boolean; message: string }>;
 }
 
@@ -94,7 +92,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     wearer,
     hydrated,
     onAcknowledgeDevice: device.acknowledgeDevice,
-    onStopBandAlarm: device.stopBandAlarm,
   });
 
   const setActiveTab = useCallback((tab: TabId) => {
@@ -117,17 +114,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [settings.wearerId, finder, updateSettings, showToast],
   );
-
-  const buzzBand = useCallback(async () => {
-    hapticImpact();
-    const ok = await device.buzzBand();
-    showToast(
-      ok
-        ? 'BUZZ sent — the band is ringing and vibrating.'
-        : 'Could not reach the band. Check the BLE connection.',
-      ok ? 'success' : 'critical',
-    );
-  }, [device, showToast]);
 
   const locateWearer = useCallback(() => {
     setActiveTabState('map');
@@ -172,17 +158,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     void Haptics.notificationAsync(
       Haptics.NotificationFeedbackType.Success,
     ).catch(() => undefined);
-    showToast('Alert acknowledged. Band alarm silenced.', 'success');
-  }, [emergency, showToast]);
-
-  const silenceBandAlarm = useCallback(async () => {
-    const ok = await emergency.silenceBand();
-    showToast(
-      ok
-        ? 'Band buzzer silenced. The alert remains active.'
-        : 'Could not silence the band. It may be out of range.',
-      ok ? 'success' : 'warning',
-    );
+    showToast('Alert acknowledged.', 'success');
   }, [emergency, showToast]);
 
   const callEmergencyContact = useCallback(async () => {
@@ -240,7 +216,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast,
       dismissToast: toast.dismissToast,
       selectWearer,
-      buzzBand,
       locateWearer,
       reconnectBand,
       triggerFall,
@@ -248,7 +223,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       triggerWander,
       resetSimulation,
       acknowledgeAlert,
-      silenceBandAlarm,
       callEmergencyContact,
     }),
     [
@@ -269,7 +243,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast,
       toast.dismissToast,
       selectWearer,
-      buzzBand,
       locateWearer,
       reconnectBand,
       triggerFall,
@@ -277,7 +250,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       triggerWander,
       resetSimulation,
       acknowledgeAlert,
-      silenceBandAlarm,
       callEmergencyContact,
     ],
   );

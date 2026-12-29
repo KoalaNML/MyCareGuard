@@ -1,12 +1,10 @@
 import {
-  BellRing,
   Bluetooth,
   CircleCheck,
   Navigation,
   Radio,
   RefreshCw,
   TriangleExclamationPoint,
-  Zap,
 } from 'lucide-react-native';
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -43,7 +41,6 @@ export function LiveGuardScreen() {
     device,
     tetherThreshold,
     tetherGraceRemaining,
-    buzzBand,
     locateWearer,
     reconnectBand,
   } = useApp();
@@ -181,19 +178,9 @@ export function LiveGuardScreen() {
 
         <Row style={styles.actions}>
           <AppButton
-            label="Ring & Vibrate"
-            icon={BellRing}
-            variant="primary"
-            onPress={() => {
-              void buzzBand();
-            }}
-            style={styles.actionButton}
-            accessibilityHint="Sends BUZZ to the band over BLE"
-          />
-          <AppButton
             label="Locate on Find My"
             icon={Navigation}
-            variant="secondary"
+            variant="primary"
             onPress={locateWearer}
             style={styles.actionButton}
             accessibilityHint="Opens the Find My map and requests a fresh ping"
@@ -205,7 +192,6 @@ export function LiveGuardScreen() {
           inactivitySeconds={telemetry.inactivitySeconds}
           steps={telemetry.steps}
           motionG={telemetry.motionG}
-          isBuzzing={telemetry.isBuzzing}
         />
 
         {isSimulation ? (
@@ -330,15 +316,6 @@ export function LiveGuardScreen() {
                 variant="secondary"
                 onPress={() => {
                   void reconnectBand();
-                }}
-                style={styles.actionButton}
-              />
-              <AppButton
-                label="Test buzz"
-                icon={Zap}
-                variant="primary"
-                onPress={() => {
-                  void buzzBand();
                 }}
                 style={styles.actionButton}
               />
