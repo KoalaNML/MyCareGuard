@@ -38,17 +38,13 @@ export function metersPerPixel(latitude: number, zoom: number): number {
   );
 }
 
-export type BasemapStyle = 'light_all' | 'dark_all';
-
-/** CARTO basemaps built on OpenStreetMap data; no API key required. */
-export function tileUrl(
-  style: BasemapStyle,
-  zoom: number,
-  x: number,
-  y: number,
-): string {
-  const subdomain = ['a', 'b', 'c', 'd'][Math.abs(x + y) % 4];
-  return `https://${subdomain}.basemaps.cartocdn.com/${style}/${zoom}/${x}/${y}.png`;
+/**
+ * OpenStreetMap Germany (FOSSGIS) raster tiles: OSM data, no API key needed.
+ * CARTO raster basemaps now return an "API KEY REQUIRED" placeholder image
+ * with HTTP 200 when no key is supplied, so they cannot be used keyless.
+ */
+export function tileUrl(zoom: number, x: number, y: number): string {
+  return `https://tile.openstreetmap.de/${zoom}/${x}/${y}.png`;
 }
 
 export function geoBounds(points: GeoPoint[]): {

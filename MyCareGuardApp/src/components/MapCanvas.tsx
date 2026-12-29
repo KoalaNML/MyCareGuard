@@ -37,7 +37,6 @@ import {
   worldXToLng,
   worldYToLat,
   worldSize,
-  type BasemapStyle,
 } from '../utils/mapTiles';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -239,8 +238,6 @@ export function MapCanvas({
     [anchorX, anchorY, zoom, center.longitude, center.latitude],
   );
 
-  const basemapStyle: BasemapStyle = scheme === 'dark' ? 'dark_all' : 'light_all';
-
   const tiles = useMemo(() => {
     if (!ready) {
       return [];
@@ -275,7 +272,7 @@ export function MapCanvas({
         const wrappedX = ((tx % tileCount) + tileCount) % tileCount;
         list.push({
           key: `${tileZoom}/${wrappedX}/${ty}`,
-          uri: tileUrl(basemapStyle, tileZoom, wrappedX, ty),
+          uri: tileUrl(tileZoom, wrappedX, ty),
           left: (tx * TILE_SIZE - centerX) * factor + anchorX,
           top: (ty * TILE_SIZE - centerY) * factor + anchorY,
           span: tileSpan + 0.6,
@@ -283,7 +280,7 @@ export function MapCanvas({
       }
     }
     return list;
-  }, [ready, zoom, center.longitude, center.latitude, width, height, anchorX, anchorY, basemapStyle]);
+  }, [ready, zoom, center.longitude, center.latitude, width, height, anchorX, anchorY]);
 
   const trail = useMemo(
     () =>
@@ -337,6 +334,17 @@ export function MapCanvas({
             }}
           />
         ))}
+
+        {/* OSM tiles are light-only; dim them in dark mode so overlays stay legible. */}
+        {scheme === 'dark' ? (
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: 'rgba(2, 6, 23, 0.62)' },
+            ]}
+          />
+        ) : null}
 
         {ready ? (
           <Svg
@@ -631,7 +639,7 @@ export function MapCanvas({
                 { color: colors.textSubtle, fontSize: 8.5 },
               ]}
             >
-              © OpenStreetMap · © CARTO
+              © OpenStreetMap contributors
             </Text>
           </View>
 

@@ -116,10 +116,11 @@ Data flow: `AppProvider` is the single source of truth. Screens read from
   `-48 … -88 dBm`, battery drains slowly, and triggers reset cleanly.
 - Emergency titles are exactly `FALL DETECTED`, `MANUAL SOS PRESSED`,
   `PROXIMITY TETHER BROKEN`; stacking is prevented by an alert cooldown.
-- `MapCanvas` renders real Web Mercator basemap tiles from CARTO/OpenStreetMap
-  (no API key, no native module) with an SVG overlay for the 24-hour trail,
-  latest beacon, accuracy circle and geofence. Projection math lives in
-  `src/utils/mapTiles.ts`; keep it dependency-free.
+- `MapCanvas` renders real Web Mercator basemap tiles from OpenStreetMap Germany
+  (`tile.openstreetmap.de`, keyless; CARTO raster tiles now return an "API KEY
+  REQUIRED" placeholder image with HTTP 200) with an SVG overlay for the
+  24-hour trail, latest beacon, accuracy circle and geofence. Projection math
+  lives in `src/utils/mapTiles.ts`; keep it dependency-free.
 
 ## Expo / native rules
 
